@@ -1,16 +1,16 @@
 """
 MoneyKeeper Bot - Имитация Telegram-бота для учёта личных финансов
-Версия: 0.8-initial (с багами)
-
+Версия: 0.9-fixed (Алексей: баги #2, #6, #11 исправлены)
+ 
 Запуск: python bot.py
 Команды: /start, /add 150 кофе, /today, /week, /month и т.д.
 """
-
+ 
 import json
 from datetime import datetime, timedelta
 from typing import Dict, List, Tuple, Optional
 from collections import defaultdict
-
+ 
 # ===== ХРАНЕНИЕ ДАННЫХ В ПАМЯТИ (имитация БД) =====
 class InMemoryDB:
     """Имитация базы данных в памяти (без реальной БД)"""
@@ -60,19 +60,16 @@ class InMemoryDB:
         return False
     
     def add_category(self, user_id: int, category_name: str) -> None:
-        # БАГ #8: Категория добавляется, но при перезапуске теряется
         if category_name not in self.categories[user_id]:
             self.categories[user_id].append(category_name)
     
     def get_categories(self, user_id: int) -> List[str]:
         return self.categories[user_id]
-
-
+ 
 # Глобальный экземпляр БД
 db = InMemoryDB()
 current_user_id = 12345  # Имитация текущего пользователя
-
-
+ 
 # ===== ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ =====
 def get_date_range(period: str) -> Tuple[datetime, datetime]:
     """Возвращает начальную и конечную дату для периода"""
@@ -82,11 +79,12 @@ def get_date_range(period: str) -> Tuple[datetime, datetime]:
         start = datetime(now.year, now.month, now.day, 0, 0, 0)
         end = datetime(now.year, now.month, now.day, 23, 59, 59)
     elif period == "week":
-        # БАГ #4: Неправильный расчёт начала недели
+        # ⚠️ Баг #4 — исправляет Мария
         start = now - timedelta(days=now.weekday())
         start = datetime(start.year, start.month, start.day, 0, 0, 0)
         end = now
     elif period == "month":
+        # ⚠️ Баг #5 — исправляет Мария
         start = datetime(now.year, now.month, 1, 0, 0, 0)
         end = now
     else:
@@ -94,13 +92,11 @@ def get_date_range(period: str) -> Tuple[datetime, datetime]:
         end = now
     
     return start, end
-
-
+ 
 def format_currency(amount: float) -> str:
     """Форматирует сумму с символом рубля"""
     return f"{amount:.2f} ₽"
-
-
+ 
 def format_expense_line(expense: dict, show_date: bool = False) -> str:
     """Форматирует одну запись расхода"""
     time_str = expense["date"].strftime("%H:%M")
@@ -111,8 +107,7 @@ def format_expense_line(expense: dict, show_date: bool = False) -> str:
         return f"• {date_str} {time_str} - {expense['category']}: {format_currency(expense['amount'])}{desc_str}"
     else:
         return f"• {time_str} - {expense['category']}: {format_currency(expense['amount'])}{desc_str}"
-
-
+ 
 # ===== ОСНОВНЫЕ ФУНКЦИИ БОТА =====
 def handle_start():
     """Обработчик /start"""
@@ -132,15 +127,13 @@ def handle_start():
         "/export - экспорт данных (JSON)\n"
         "/help - помощь"
     )
-
-
+ 
 def handle_add(args: List[str]):
     """
     Добавление расхода: /add 150 кофе
-    БАГ #6: Не обрабатывает случай, когда аргументов меньше 2
-    БАГ #7: Не проверяет, что сумма — число
-    БАГ #2: Не проверяет, что amount > 0
+    ✅ ИСПРАВЛЕНО: баги #2, #6
     """
+    # ✅ ФИКС #6: Проверка количества аргументов ДО обращения к ним
     if len(args) < 2:
         return "❌ Ошибка: нужно указать сумму и категорию.\nПример: /add 150 кофе"
     
@@ -149,15 +142,17 @@ def handle_add(args: List[str]):
     except ValueError:
         return "❌ Ошибка: сумма должна быть числом"
     
-    # БАГ #2: Нет проверки на отрицательную сумму
+    # ✅ ФИКС #2: Запрещаем отрицательные и нулевые суммы
+    if amount <= 0:
+        return "❌ Ошибка: сумма должна быть положительной"
+    
     category = args[1]
     description = " ".join(args[2:]) if len(args) > 2 else ""
     
     expense_id = db.add_expense(current_user_id, amount, category, description)
     
     return f"✅ Добавлено: {format_currency(amount)} на категорию «{category}»\n#{expense_id}"
-
-
+ 
 def handle_today():
     """Показать расходы за сегодня"""
     start, end = get_date_range("today")
@@ -172,8 +167,7 @@ def handle_today():
     message += "\n".join(format_expense_line(e) for e in expenses)
     
     return message
-
-
+ 
 def handle_week():
     """Показать статистику за неделю"""
     start, end = get_date_range("week")
@@ -188,22 +182,20 @@ def handle_week():
     message += "\n".join(format_expense_line(e, show_date=True) for e in expenses)
     
     return message
-
-
+ 
 def handle_month():
     """
     Показать статистику за месяц
-    БАГ #5: Возвращает данные за прошлый месяц
+    ⚠️ Баг #5 — исправляет Мария
     """
     now = datetime.now()
-    # БАГ: показывает прошлый месяц
+    # ⚠️ Пока оставляем как есть — Мария исправит
     first_day_of_month = datetime(now.year, now.month - 1 if now.month > 1 else 12, 1)
     if now.month == 1:
         first_day_of_month = datetime(now.year - 1, 12, 1)
     
     expenses = db.get_expenses(current_user_id, first_day_of_month, now)
     
-    # Группировка по категориям
     stats = defaultdict(float)
     for e in expenses:
         stats[e["category"]] += e["amount"]
@@ -218,21 +210,16 @@ def handle_month():
         message += f"• {category}: {format_currency(amount)}\n"
     
     return message
-
-
+ 
 def handle_categories():
-    """
-    Показать список категорий
-    БАГ #8: Категории не сохраняются между сессиями (но для имитации ок)
-    """
+    """Показать список категорий"""
     categories = db.get_categories(current_user_id)
     
     message = "📁 *Твои категории*\n\n" + "\n".join(f"• {cat}" for cat in categories)
     message += "\n\n➕ Добавить новую: /add_category <название>"
     
     return message
-
-
+ 
 def handle_add_category(args: List[str]):
     """Добавить новую категорию"""
     if not args:
@@ -242,12 +229,11 @@ def handle_add_category(args: List[str]):
     db.add_category(current_user_id, category_name)
     
     return f"✅ Категория «{category_name}» добавлена!"
-
-
+ 
 def handle_delete(args: List[str]):
     """
     Удалить расход по ID
-    БАГ #10: Нет проверки, что ID существует
+    ⚠️ Баг #10 — исправляет Иван
     """
     if not args:
         return "❌ Укажи ID расхода: /delete <id>"
@@ -261,12 +247,11 @@ def handle_delete(args: List[str]):
         return f"✅ Расход #{expense_id} удалён"
     else:
         return f"❌ Расход #{expense_id} не найден"
-
-
+ 
 def handle_export():
     """
     Экспорт данных в JSON
-    БАГ #9: Экспортирует всё подряд, без фильтрации
+    ⚠️ Баг #9 — исправляет Мария
     """
     expenses = db.get_expenses(current_user_id)
     
@@ -287,19 +272,17 @@ def handle_export():
     
     json_str = json.dumps(export_data, indent=2, ensure_ascii=False, default=str)
     
-    # Имитация файла
     return f"📄 *Экспорт данных*\n\n```json\n{json_str[:1500]}\n```\n(первые 1500 символов)"
-
-
+ 
 def handle_unknown(command: str):
     """Неизвестная команда"""
     return f"❌ Неизвестная команда: {command}\nНапиши /help для списка команд"
-
-
-# ===== ОБРАБОТЧИК СООБЩЕНИЙ (как в Telegram) =====
+ 
+# ===== ОБРАБОТЧИК СООБЩЕНИЙ =====
 def process_message(text: str) -> str:
     """
     Обрабатывает входящее сообщение и возвращает ответ
+    ✅ ИСПРАВЛЕНО: баг #11
     """
     text = text.strip()
     
@@ -315,7 +298,7 @@ def process_message(text: str) -> str:
         if command == "/start":
             return handle_start()
         elif command == "/help":
-            return handle_start()  # /help показывает то же, что /start
+            return handle_start()
         elif command == "/add":
             return handle_add(args)
         elif command == "/today":
@@ -335,24 +318,28 @@ def process_message(text: str) -> str:
         else:
             return handle_unknown(command)
     else:
-        # Обработка обычного сообщения (быстрое добавление)
-        # БАГ #11: Не проверяет, что первое слово — число
+        # ✅ ФИКС #11: Быстрое добавление с полной валидацией
         parts = text.split(maxsplit=2)
         
-        if len(parts) >= 2:
-            try:
-                amount = float(parts[0])
-                category = parts[1]
-                description = parts[2] if len(parts) > 2 else ""
+        if len(parts) < 2:
+            return "❌ Не понял. Используйте формат: сумма категория"
+        
+        try:
+            amount = float(parts[0])
+            
+            # Также проверяем положительность суммы (как в /add)
+            if amount <= 0:
+                return "❌ Ошибка: сумма должна быть положительной"
                 
-                expense_id = db.add_expense(current_user_id, amount, category, description)
-                return f"✅ Добавлено: {format_currency(amount)} на «{category}»\n#{expense_id}"
-            except ValueError:
-                return "❌ Не понял. Используй /add или просто «сумма категория»"
-        else:
-            return "❌ Не понял. Напиши /help для списка команд"
-
-
+            category = parts[1]
+            description = parts[2] if len(parts) > 2 else ""
+            
+            expense_id = db.add_expense(current_user_id, amount, category, description)
+            return f"✅ Добавлено: {format_currency(amount)} на «{category}»\n#{expense_id}"
+            
+        except ValueError:
+            return "❌ Не понял. Используйте формат: 150 кофе [описание]"
+ 
 # ===== ЗАПУСК ИМИТАЦИИ БОТА =====
 def main():
     """Запуск имитации бота в консоли"""
@@ -373,7 +360,6 @@ def main():
     print("=" * 50)
     print()
     
-    # Автоматический /start при запуске
     print(handle_start())
     print()
     
@@ -396,7 +382,6 @@ def main():
             break
         except Exception as e:
             print(f"❌ Ошибка: {e}\n")
-
-
+ 
 if __name__ == "__main__":
     main()
